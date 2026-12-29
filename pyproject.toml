@@ -5,11 +5,20 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "ember",
     "fastapi>=0.170.1",
     "httpx>=0.29.0",
+    "joblib>=1.6.0",
     "lief>=1.0.0",
+    "lightgbm>=4.7.0",
     "numpy>=2.6.0",
+    "pandas>=3.1.2",
     "python-dotenv>=1.2.5",
     "python-multipart>=0.0.37",
+    "scikit-learn>=1.10.0",
+    "tqdm>=4.70.2",
     "uvicorn[standard]>=0.58.0",
 ]
+
+[tool.uv.sources]
+ember = { git = "https://github.com/elastic/ember.git" }
