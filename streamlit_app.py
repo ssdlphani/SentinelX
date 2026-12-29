@@ -1,11 +1,16 @@
 
+import os
+import json
 import asyncio
+from pathlib import Path
+
 import streamlit as st
 import pandas as pd
 
-# ========================================
-# PAGE CONFIGURATION
-# ========================================
+
+# ==========================================
+# CONFIGURATION
+# ==========================================
 
 st.set_page_config(
     page_title="SentinelX",
@@ -14,11 +19,19 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+BASE_DIR = Path(__file__).resolve().parent
+
 MAX_FILE_SIZE = 32 * 1024 * 1024
 
-# ========================================
+PUBLIC_DEMO = (
+    os.getenv("SENTINELX_PUBLIC_DEMO", "true").lower()
+    != "false"
+)
+
+
+# ==========================================
 # CUSTOM CSS
-# ========================================
+# ==========================================
 
 st.markdown("""
 <style>
@@ -142,46 +155,311 @@ h1, h2, h3 {
 """, unsafe_allow_html=True)
 
 
-# ========================================
-# LOAD MODEL
-# ========================================
+# ==========================================
+# CACHED RESOURCES
+# ==========================================
 
 @st.cache_resource
+@st.cache_resource
 def load_engine():
-    from backend.predictor import predict_file
-    return predict_file
+    from backend.safe_scanner import safe_scan
+    return safe_scan
 
+
+@st.cache_resource
+def load_demo_engine():
+    from ml.explain_model import explain_prediction
+    return explain_prediction
+
+
+@st.cache_data
+def load_demo_samples():
+
+    path = BASE_DIR / "demo" / "samples.json"
+
+    if not path.exists():
+        return []
+
+    return json.loads(
+        path.read_text(encoding="utf-8")
+    )
+
+
+# ==========================================
+# SESSION STATE
+# ==========================================
 
 if "scan_result" not in st.session_state:
     st.session_state.scan_result = None
 
+if "demo_result" not in st.session_state:
+    st.session_state.demo_result = None
 
-# ========================================
-# SIDEBAR
-# ========================================
 
-with st.sidebar:
+# ==========================================
+# REUSABLE UI FUNCTIONS
+# ==========================================
+
+def show_brand():
 
     st.markdown("""
         <div class="brand-title">
             SENTINEL<span class="brand-accent">X</span>
         </div>
         <div class="brand-subtitle">
-            AI Threat Intelligence
+            Explainable AI Threat Intelligence
         </div>
     """, unsafe_allow_html=True)
 
+
+def show_metrics():
+
+    a, b, c, d = st.columns(4)
+
+    a.metric("Accuracy", "90.48%")
+    b.metric("Precision", "91.63%")
+    c.metric("Recall", "89.10%")
+    d.metric("F1 Score", "90.35%")
+
+
+def show_shap(result):
+
     st.divider()
+    st.subheader("Explainable AI — SHAP")
+
+    st.caption(
+        "Significant features influencing the model prediction."
+    )
+
+    indicators = pd.DataFrame(
+        result.get("indicators", [])
+    )
+
+    if indicators.empty:
+
+        st.info("No detection indicators available.")
+        return
+
+    chart_data = indicators[
+        ["feature", "contribution"]
+    ].copy()
+
+    chart_data["Malicious Influence"] = (
+        chart_data["contribution"].clip(lower=0)
+    )
+
+    chart_data["Benign Influence"] = (
+        chart_data["contribution"].clip(upper=0)
+    )
+
+    st.bar_chart(
+        chart_data.set_index("feature")[
+            ["Malicious Influence", "Benign Influence"]
+        ],
+        color=["#EF4444", "#22C55E"],
+        horizontal=True
+    )
+
+    st.dataframe(
+        indicators,
+        use_container_width=True,
+        hide_index=True
+    )
+
+    st.caption(
+        "Red: influence towards malicious. "
+        "Green: influence towards benign. "
+        "SHAP contributions are raw model scores, "
+        "not probability percentages."
+    )
+
+
+def show_features(features):
+
+    st.divider()
+    st.subheader("Static File Features")
+
+    feature_df = pd.DataFrame(
+        list(features.items()),
+        columns=["Feature", "Value"]
+    )
+
+    with st.expander("View All Extracted Features"):
+
+        st.dataframe(
+            feature_df,
+            use_container_width=True,
+            hide_index=True
+        )
+
+
+def show_prediction(result):
+
+    prediction = result["prediction"]
+    probability = result["malware_probability"]
+
+    if prediction == "Malicious":
+
+        st.error("Potential malware detected.")
+
+    else:
+
+        st.success("Model predicts benign.")
+
+    a, b, c = st.columns(3)
+
+    a.metric("ML Prediction", prediction)
+
+    b.metric(
+        "Malware Probability",
+        f"{probability:.2f}%"
+    )
+
+    c.metric(
+        "Features Analysed",
+        result.get("feature_count", 23)
+    )
+
+    st.progress(
+        max(0.0, min(1.0, probability / 100))
+    )
+
+    st.caption(
+        f"Classification threshold: "
+        f"{result['threshold'] * 100:.0f}%"
+    )
+
+
+def show_virustotal(vt):
+
+    st.divider()
+    st.subheader("VirusTotal Threat Intelligence")
+
+    status = vt.get("status")
+
+    if status == "found":
+
+        a, b, c, d = st.columns(4)
+
+        a.metric("Malicious", vt.get("malicious", 0))
+        b.metric("Suspicious", vt.get("suspicious", 0))
+        c.metric("Harmless", vt.get("harmless", 0))
+        d.metric("Undetected", vt.get("undetected", 0))
+
+        if vt.get("malicious", 0) > 0:
+
+            st.warning(
+                "Antivirus detections reported."
+            )
+
+        else:
+
+            st.success(
+                "No malicious detections reported."
+            )
+
+        engines = vt.get("engine_results", {})
+
+        rows = [
+            {
+                "Engine": name,
+                "Category": details.get("category"),
+                "Result": details.get("result")
+            }
+            for name, details in engines.items()
+        ]
+
+        with st.expander("Antivirus Engine Results"):
+
+            engine_df = pd.DataFrame(rows)
+
+            if not engine_df.empty:
+
+                search = st.text_input(
+                    "Search antivirus engine",
+                    key="vt_engine_search"
+                )
+
+                if search:
+
+                    engine_df = engine_df[
+                        engine_df["Engine"].str.contains(
+                            search,
+                            case=False,
+                            regex=False,
+                            na=False
+                        )
+                    ]
+
+                st.dataframe(
+                    engine_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            else:
+
+                st.info(
+                    "No engine details available."
+                )
+
+        st.caption(
+            "Antivirus detection counts are not "
+            "malware probabilities."
+        )
+
+    elif status == "unknown":
+
+        st.info(
+            "File hash not found in VirusTotal."
+        )
+
+    elif status == "disabled":
+
+        st.info(
+            "Offline mode: No external API requests."
+        )
+
+    else:
+
+        st.warning(
+            "VirusTotal unavailable. "
+            "Displaying local ML results only."
+        )
+
+
+# ==========================================
+# SIDEBAR
+# ==========================================
+
+with st.sidebar:
+
+    show_brand()
+
+    st.divider()
+
+    pages = [
+        "Overview",
+        "Demo Scanner",
+        "Model Performance"
+    ]
+
+    if not PUBLIC_DEMO:
+        pages.insert(1, "Scanner")
 
     page = st.radio(
         "Navigation",
-        [
-            "Overview",
-            "Scanner",
-            "Model Performance"
-        ],
+        pages,
         label_visibility="collapsed"
     )
+
+    if PUBLIC_DEMO:
+
+        st.info("Public Demonstration Mode")
+
+    else:
+
+        st.success("Local Analysis Mode")
 
     st.divider()
 
@@ -194,7 +472,11 @@ with st.sidebar:
     st.write("LightGBM + SHAP")
 
     st.caption("THREAT INTELLIGENCE")
-    st.write("VirusTotal")
+
+    if PUBLIC_DEMO:
+        st.write("Disabled in public mode")
+    else:
+        st.write("VirusTotal")
 
     st.caption("ANALYSIS METHOD")
     st.write("Static PE Analysis")
@@ -204,47 +486,37 @@ with st.sidebar:
     st.caption("Developed for DefendX")
 
 
-# ========================================
+# ==========================================
 # MAIN HEADER
-# ========================================
+# ==========================================
 
-st.markdown("""
-    <div class="brand-title">
-        SENTINEL<span class="brand-accent">X</span>
-    </div>
-    <div class="brand-subtitle">
-        Explainable AI Malware Detection & Threat Intelligence
-    </div>
-""", unsafe_allow_html=True)
+show_brand()
 
 
-# ========================================
+# ==========================================
 # OVERVIEW PAGE
-# ========================================
+# ==========================================
 
 if page == "Overview":
 
     st.header("Threat Intelligence Dashboard")
 
     st.markdown(
-        '<div class="section-label">MODEL PERFORMANCE</div>',
+        '<div class="section-label">'
+        'MODEL PERFORMANCE'
+        '</div>',
         unsafe_allow_html=True
     )
 
-    a, b, c, d = st.columns(4)
-
-    a.metric("Accuracy", "90.48%")
-    b.metric("Precision", "91.63%")
-    c.metric("Recall", "89.10%")
-    d.metric("F1 Score", "90.35%")
+    show_metrics()
 
     st.divider()
-
     st.subheader("Detection Capabilities")
 
     a, b, c = st.columns(3)
 
     with a:
+
         st.markdown("""
             <div class="feature-card">
                 <h3>Machine Learning</h3>
@@ -257,6 +529,7 @@ if page == "Overview":
         """, unsafe_allow_html=True)
 
     with b:
+
         st.markdown("""
             <div class="feature-card">
                 <h3>Threat Intelligence</h3>
@@ -264,24 +537,25 @@ if page == "Overview":
                     VirusTotal integration through SHA-256
                     hash lookup without sending the original
                     executable to VirusTotal.
+                    Available in local mode.
                 </p>
             </div>
         """, unsafe_allow_html=True)
 
     with c:
+
         st.markdown("""
             <div class="feature-card">
                 <h3>Explainable AI</h3>
                 <p>
                     SHAP-based explanations identifying
-                    significant features responsible for
-                    individual model predictions.
+                    significant features responsible
+                    for individual model predictions.
                 </p>
             </div>
         """, unsafe_allow_html=True)
 
     st.divider()
-
     st.subheader("System Architecture")
 
     st.graphviz_chart("""
@@ -311,13 +585,15 @@ if page == "Overview":
                 arrowsize=0.8
             ]
 
-            File [label="Uploaded Executable"]
+            File [label="Executable - Local Only"]
+            Demo [label="Pre-extracted Demo Features"]
             Static [label="Static Feature Extraction"]
             Hash [label="SHA-256 Hash"]
             ML [label="LightGBM Model"]
-            VT [label="VirusTotal"]
+            VT [label="VirusTotal - Local Only"]
             SHAP [label="SHAP Explanation"]
             Risk [label="Threat Assessment"]
+
             Dashboard [
                 label="SentinelX Dashboard",
                 color="#22C55E"
@@ -326,6 +602,7 @@ if page == "Overview":
             File -> Static
             File -> Hash
             Static -> ML
+            Demo -> ML
             Hash -> VT
             ML -> SHAP
             ML -> Risk
@@ -335,17 +612,27 @@ if page == "Overview":
         }
     """)
 
-    st.info(
-        "SentinelX performs static analysis. "
-        "Uploaded executables are never executed."
-    )
+    if PUBLIC_DEMO:
+
+        st.info(
+            "This public demonstration uses pre-extracted "
+            "numerical features. Executable uploads and "
+            "external threat intelligence requests are disabled."
+        )
+
+    else:
+
+        st.info(
+            "SentinelX performs static analysis. "
+            "Uploaded executables are never executed."
+        )
 
 
-# ========================================
-# SCANNER PAGE
-# ========================================
+# ==========================================
+# LOCAL SCANNER PAGE
+# ==========================================
 
-elif page == "Scanner":
+elif page == "Scanner" and not PUBLIC_DEMO:
 
     st.header("Malware Scanner")
 
@@ -356,11 +643,14 @@ elif page == "Scanner":
     )
 
     if mode == "Hybrid Analysis":
+
         st.caption(
             "Independent ML analysis combined with "
             "VirusTotal threat intelligence."
         )
+
     else:
+
         st.caption(
             "Local machine learning without external API requests."
         )
@@ -376,6 +666,7 @@ elif page == "Scanner":
         a, b = st.columns(2)
 
         a.metric("File Name", uploaded.name)
+
         b.metric(
             "File Size",
             f"{uploaded.size / 1024:.2f} KB"
@@ -401,10 +692,16 @@ elif page == "Scanner":
 
                 try:
 
-                    with st.spinner("Running static ML analysis..."):
+                    with st.spinner(
+                        "Running static ML analysis..."
+                    ):
 
                         predict = load_engine()
-                        result = predict(uploaded.getvalue())
+
+                        result = predict(
+                            uploaded.getvalue()
+                        )
+
                         result["status"] = "completed"
 
                     vt = {
@@ -454,9 +751,9 @@ elif page == "Scanner":
                     st.error(f"Analysis failed: {error}")
 
 
-    # ====================================
-    # DISPLAY RESULTS
-    # ====================================
+    # ======================================
+    # LOCAL SCAN RESULTS
+    # ======================================
 
     saved = st.session_state.scan_result
 
@@ -466,8 +763,6 @@ elif page == "Scanner":
         vt = saved["vt"]
         assessment = saved["assessment"]
 
-        prediction = result["prediction"]
-        probability = result["malware_probability"]
         risk = assessment["risk_level"]
 
         st.divider()
@@ -500,182 +795,21 @@ elif page == "Scanner":
 
             st.info(assessment["reason"])
 
-        a, b, c, d = st.columns(4)
+        st.metric("Combined Risk Level", risk)
 
-        a.metric("Risk Level", risk)
-        b.metric("ML Prediction", prediction)
-        c.metric(
-            "Malware Probability",
-            f"{probability:.2f}%"
-        )
-        d.metric(
-            "Features Analysed",
-            result["feature_count"]
-        )
-
-        st.progress(probability / 100)
-
-        st.caption(
-            f"Classification threshold: "
-            f"{result['threshold'] * 100:.0f}%"
-        )
+        show_prediction(result)
 
         st.subheader("File Identification")
 
         st.caption("SHA-256 HASH")
+
         st.code(result["sha256"])
 
+        show_virustotal(vt)
 
-        # ====================================
-        # VIRUSTOTAL RESULTS
-        # ====================================
+        show_shap(result)
 
-        st.divider()
-        st.subheader("VirusTotal Threat Intelligence")
-
-        if vt["status"] == "found":
-
-            a, b, c, d = st.columns(4)
-
-            a.metric("Malicious", vt["malicious"])
-            b.metric("Suspicious", vt["suspicious"])
-            c.metric("Harmless", vt["harmless"])
-            d.metric("Undetected", vt["undetected"])
-
-            if vt["malicious"] > 0:
-
-                st.warning(
-                    "Antivirus detections reported."
-                )
-
-            else:
-
-                st.success(
-                    "No malicious detections reported."
-                )
-
-            engines = vt.get("engine_results", {})
-
-            rows = [
-                {
-                    "Engine": name,
-                    "Category": details.get("category"),
-                    "Result": details.get("result")
-                }
-                for name, details in engines.items()
-            ]
-
-            with st.expander("Antivirus Engine Results"):
-
-                engine_df = pd.DataFrame(rows)
-
-                if not engine_df.empty:
-
-                    search = st.text_input(
-                        "Search antivirus engine"
-                    )
-
-                    if search:
-
-                        engine_df = engine_df[
-                            engine_df["Engine"].str.contains(
-                                search,
-                                case=False,
-                                regex=False,
-                                na=False
-                            )
-                        ]
-
-                    st.dataframe(
-                        engine_df,
-                        use_container_width=True,
-                        hide_index=True
-                    )
-
-                else:
-
-                    st.info(
-                        "No engine details available."
-                    )
-
-            st.caption(
-                "Antivirus detection counts are not "
-                "malware probabilities."
-            )
-
-        elif vt["status"] == "unknown":
-
-            st.info(
-                "File hash not found in VirusTotal."
-            )
-
-        elif vt["status"] == "disabled":
-
-            st.info(
-                "Offline mode: No external API requests."
-            )
-
-        else:
-
-            st.warning(
-                "VirusTotal unavailable. "
-                "Displaying local ML results only."
-            )
-
-
-        # ====================================
-        # SHAP EXPLAINABILITY
-        # ====================================
-
-        st.divider()
-        st.subheader("Explainable AI")
-
-        st.caption(
-            "Significant features influencing the model prediction."
-        )
-
-        indicators = pd.DataFrame(
-            result["indicators"]
-        )
-
-        st.bar_chart(
-            indicators.set_index("feature")["contribution"],
-            color="#22C55E"
-        )
-
-        st.dataframe(
-            indicators,
-            use_container_width=True,
-            hide_index=True
-        )
-
-        st.caption(
-            "Positive SHAP contributions push the prediction "
-            "towards malicious. Negative contributions push "
-            "towards benign. These are raw model scores, "
-            "not probability percentages."
-        )
-
-
-        # ====================================
-        # STATIC FEATURE ANALYSIS
-        # ====================================
-
-        st.divider()
-        st.subheader("Static File Analysis")
-
-        features = pd.DataFrame(
-            list(result["features"].items()),
-            columns=["Feature", "Value"]
-        )
-
-        with st.expander("View All Extracted Features"):
-
-            st.dataframe(
-                features,
-                use_container_width=True,
-                hide_index=True
-            )
+        show_features(result["features"])
 
         st.warning(
             "A benign prediction does not guarantee file safety. "
@@ -691,25 +825,181 @@ elif page == "Scanner":
             st.rerun()
 
 
-# ========================================
+# ==========================================
+# PUBLIC DEMO SCANNER
+# ==========================================
+
+elif page == "Demo Scanner":
+
+    st.header("Demo Malware Scanner")
+
+    st.info(
+        "Analyse pre-extracted executable features "
+        "using the trained SentinelX ML model. "
+        "No executable uploads or external API requests."
+    )
+
+    try:
+
+        samples = load_demo_samples()
+
+    except Exception:
+
+        samples = []
+        st.error("Unable to load demonstration samples.")
+
+    if not samples:
+
+        st.warning(
+            "No demonstration samples available. "
+            "Check demo/samples.json."
+        )
+
+    else:
+
+        selected = st.selectbox(
+            "Select a demonstration sample",
+            range(len(samples)),
+            format_func=lambda i: samples[i]["name"]
+        )
+
+        sample = samples[selected]
+
+        a, b, c = st.columns(3)
+
+        a.metric(
+            "Sample",
+            sample["name"]
+        )
+
+        b.metric(
+            "Expected Class",
+            sample.get("expected_class", "Unknown")
+        )
+
+        c.metric(
+            "Available Features",
+            len(sample["features"])
+        )
+
+        st.caption(
+            "The model performs inference on the selected "
+            "feature record. Results are not hardcoded."
+        )
+
+        if st.button(
+            "Analyse Sample",
+            type="primary",
+            use_container_width=True
+        ):
+
+            st.session_state.demo_result = None
+
+            try:
+
+                with st.spinner(
+                    "Running ML inference and SHAP analysis..."
+                ):
+
+                    predict_demo = load_demo_engine()
+
+                    result = predict_demo(
+                        sample["features"]
+                    )
+
+                    result["feature_count"] = len(
+                        sample["features"]
+                    )
+
+                st.session_state.demo_result = {
+                    "index": selected,
+                    "sample": sample,
+                    "result": result
+                }
+
+            except Exception:
+
+                st.error(
+                    "Sample analysis failed. "
+                    "Check the model and sample feature format."
+                )
+
+
+        # ======================================
+        # DEMO RESULTS
+        # ======================================
+
+        saved = st.session_state.demo_result
+
+        if saved is not None and saved["index"] == selected:
+
+            result = saved["result"]
+            sample = saved["sample"]
+
+            prediction = result["prediction"]
+
+            expected = sample.get(
+                "expected_class",
+                "Unknown"
+            )
+
+            st.divider()
+            st.header("Detection Results")
+
+            st.caption(
+                f"Sample: {sample['name']}"
+            )
+
+            show_prediction(result)
+
+            if expected in ["Benign", "Malicious"]:
+
+                if prediction == expected:
+
+                    st.success(
+                        "Prediction matches the expected class."
+                    )
+
+                else:
+
+                    st.warning(
+                        "Prediction differs from the expected class."
+                    )
+
+            show_shap(result)
+
+            show_features(sample["features"])
+
+            st.caption(
+                "Demonstration results are individual predictions, "
+                "not independent measurements of model accuracy."
+            )
+
+            if st.button(
+                "Clear Demo Results",
+                use_container_width=True
+            ):
+
+                st.session_state.demo_result = None
+                st.rerun()
+
+
+# ==========================================
 # MODEL PERFORMANCE PAGE
-# ========================================
+# ==========================================
 
 elif page == "Model Performance":
 
     st.header("Model Evaluation")
 
     st.markdown(
-        '<div class="section-label">CLASSIFICATION METRICS</div>',
+        '<div class="section-label">'
+        'CLASSIFICATION METRICS'
+        '</div>',
         unsafe_allow_html=True
     )
 
-    a, b, c, d = st.columns(4)
-
-    a.metric("Accuracy", "90.48%")
-    b.metric("Precision", "91.63%")
-    c.metric("Recall", "89.10%")
-    d.metric("F1 Score", "90.35%")
+    show_metrics()
 
     a, b, c, d = st.columns(4)
 
@@ -719,7 +1009,6 @@ elif page == "Model Performance":
     d.metric("Test Samples", "20,000")
 
     st.divider()
-
     st.subheader("Confusion Matrix")
 
     a, b = st.columns(2)
@@ -796,12 +1085,14 @@ elif page == "Model Performance":
     a, b, c = st.columns(3)
 
     a.metric("Version 1", "1,744")
+
     b.metric(
         "Version 2",
         "814",
         "-930",
         delta_color="inverse"
     )
+
     c.metric("FP Reduction", "53.33%")
 
     false_positives = pd.DataFrame({
@@ -870,9 +1161,9 @@ elif page == "Model Performance":
     )
 
 
-# ========================================
+# ==========================================
 # FOOTER
-# ========================================
+# ==========================================
 
 st.divider()
 
