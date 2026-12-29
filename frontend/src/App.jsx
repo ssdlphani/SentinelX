@@ -530,10 +530,21 @@ export default function App() {
                     </p>
 
                     {result.scan_id && (
-                      <p className="text-xs text-cyan-400 mt-2">
-                        Scan ID: #{result.scan_id}
-                      </p>
-                    )}
+  <div className="flex items-center gap-4 mt-4">
+    <p className="text-xs text-cyan-400">
+      Scan ID: #{result.scan_id}
+    </p>
+
+    <a
+      href={`/api/reports/${result.scan_id}`}
+      download
+      className="primary-button flex items-center gap-2"
+    >
+      <FileText size={18} />
+      Download PDF
+    </a>
+  </div>
+)}
 
                   </div>
 

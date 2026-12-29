@@ -1,6 +1,8 @@
 import hashlib
 import re
 
+from fastapi.responses import StreamingResponse
+from backend.report_generator import generate_report
 from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
@@ -193,3 +195,24 @@ def remove_scan(scan_id: int):
 def statistics():
 
     return get_stats()
+@app.get("/reports/{scan_id}")
+def download_report(scan_id: int):
+
+    result = get_scan(scan_id)
+
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Scan not found"
+        )
+
+    pdf = generate_report(result)
+
+    return StreamingResponse(
+        pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition":
+                f'attachment; filename="SentinelX_Report_{scan_id}.pdf"'
+        }
+    )

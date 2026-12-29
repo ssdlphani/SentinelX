@@ -31,3 +31,5 @@ reports/
 uploads/
 *.db-wal
 *.db-shm
+
+.vscode/
