@@ -33,3 +33,4 @@ uploads/
 *.db-shm
 
 .vscode/
+.streamlit/secrets.toml
