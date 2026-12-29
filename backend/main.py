@@ -1,19 +1,27 @@
 import hashlib
 import re
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
 from backend.virustotal import scan_hash
 from backend.features import extract_features
 from backend.hybrid import hybrid_scan
-from backend.database import init_db, save_scan
+
+from backend.database import (
+    init_db,
+    save_scan,
+    get_history,
+    get_scan,
+    delete_scan,
+    get_stats
+)
 
 
 app = FastAPI(
     title="SentinelX",
     description="Explainable AI Malware Detection",
-    version="0.9.1"
+    version="0.9.2"
 )
 
 init_db()
@@ -21,19 +29,25 @@ init_db()
 MAX_FILE_SIZE = 32 * 1024 * 1024
 
 
+# Home endpoint
+
 @app.get("/")
 def home():
     return {
         "application": "SentinelX",
-        "version": "0.9.1",
+        "version": "0.9.2",
         "status": "online"
     }
 
+
+# Health check
 
 @app.get("/health")
 def health():
     return {"status": "healthy"}
 
+
+# VirusTotal hash lookup
 
 @app.get("/scan/hash/{file_hash}")
 async def hash_scan(file_hash: str):
@@ -43,6 +57,8 @@ async def hash_scan(file_hash: str):
 
     return await scan_hash(file_hash.lower())
 
+
+# VirusTotal file scan
 
 @app.post("/scan/file")
 async def file_scan(file: UploadFile = File(...)):
@@ -74,6 +90,8 @@ async def file_scan(file: UploadFile = File(...)):
         await file.close()
 
 
+# Static file analysis
+
 @app.post("/analyse/static")
 async def static_analysis(file: UploadFile = File(...)):
 
@@ -92,6 +110,8 @@ async def static_analysis(file: UploadFile = File(...)):
     finally:
         await file.close()
 
+
+# Hybrid and offline scanning
 
 @app.post("/scan/hybrid")
 async def scan_hybrid(
@@ -125,3 +145,51 @@ async def scan_hybrid(
 
     finally:
         await file.close()
+
+
+# Retrieve scan history
+
+@app.get("/history")
+def history(
+    search: str = "",
+    risk: str = "",
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0)
+):
+
+    return get_history(search, risk, limit, offset)
+
+
+# Retrieve individual scan details
+
+@app.get("/history/{scan_id}")
+def scan_details(scan_id: int):
+
+    result = get_scan(scan_id)
+
+    if result is None:
+        raise HTTPException(404, "Scan not found")
+
+    return result
+
+
+# Delete a scan record
+
+@app.delete("/history/{scan_id}")
+def remove_scan(scan_id: int):
+
+    if not delete_scan(scan_id):
+        raise HTTPException(404, "Scan not found")
+
+    return {
+        "status": "deleted",
+        "scan_id": scan_id
+    }
+
+
+# Historical threat statistics
+
+@app.get("/stats")
+def statistics():
+
+    return get_stats()
