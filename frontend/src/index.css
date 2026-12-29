@@ -4,6 +4,11 @@
     color: #e2e8f0;
     background: #090e17;
     color-scheme: dark;
+    font-synthesis: none;
+}
+
+html {
+    scroll-behavior: smooth;
 }
 
 body {
@@ -20,7 +25,82 @@ button {
     cursor: pointer;
 }
 
+button:disabled {
+    cursor: not-allowed;
+    opacity: .5;
+}
+
+.panel {
+    background: #111b2b;
+    border: 1px solid #1e293b;
+    border-radius: 12px;
+    padding: 20px;
+}
+
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    border-radius: 8px;
+    font-size: 14px;
+    color: #94a3b8;
+    transition: color .15s, background-color .15s;
+}
+
+.nav-item:hover {
+    background: rgba(30, 41, 59, .6);
+    color: #e2e8f0;
+}
+
+.nav-item.active {
+    background: rgba(8, 51, 68, .4);
+    color: #22d3ee;
+}
+
+.primary-button {
+    background: #0891b2;
+    color: white;
+    font-weight: 500;
+    padding: 10px 20px;
+    border-radius: 8px;
+    transition: background-color .15s;
+}
+
+.primary-button:hover:not(:disabled) {
+    background: #06b6d4;
+}
+
+.mode-button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    font-size: 14px;
+    color: #94a3b8;
+    border-radius: 6px;
+}
+
+.mode-button.selected {
+    background: #083344;
+    color: #22d3ee;
+}
+
 ::selection {
     background: #0891b2;
     color: white;
+}
+
+::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #090e17;
 }
