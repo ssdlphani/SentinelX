@@ -29,3 +29,5 @@ reports/
 
 # Uploaded files
 uploads/
+*.db-wal
+*.db-shm
