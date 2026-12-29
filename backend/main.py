@@ -1,17 +1,23 @@
-from fastapi import FastAPI
+import hashlib
+import re
+
+from fastapi import FastAPI, UploadFile, File, HTTPException
+from backend.virustotal import scan_hash
 
 app = FastAPI(
     title="SentinelX",
     description="Explainable AI Malware Detection",
-    version="0.1.0"
+    version="0.2.0"
 )
+
+MAX_FILE_SIZE = 32 * 1024 * 1024
 
 
 @app.get("/")
 def home():
     return {
         "application": "SentinelX",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "status": "online"
     }
 
@@ -19,3 +25,37 @@ def home():
 @app.get("/health")
 def health():
     return {"status": "healthy"}
+
+
+@app.get("/scan/hash/{file_hash}")
+async def hash_scan(file_hash: str):
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", file_hash):
+        raise HTTPException(400, "Invalid SHA-256 hash")
+
+    return await scan_hash(file_hash.lower())
+
+
+@app.post("/scan/file")
+async def file_scan(file: UploadFile = File(...)):
+    hasher = hashlib.sha256()
+    size = 0
+
+    try:
+        while chunk := await file.read(1024 * 1024):
+            size += len(chunk)
+
+            if size > MAX_FILE_SIZE:
+                raise HTTPException(413, "File exceeds 32 MB")
+
+            hasher.update(chunk)
+
+        file_hash = hasher.hexdigest()
+        result = await scan_hash(file_hash)
+
+        return {
+            "uploaded_filename": file.filename,
+            "uploaded_size": size,
+            "analysis": result
+        }
+    finally:
+        await file.close()
