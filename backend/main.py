@@ -1,5 +1,6 @@
 import hashlib
 import re
+from backend.features import extract_features
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from backend.virustotal import scan_hash
@@ -57,5 +58,21 @@ async def file_scan(file: UploadFile = File(...)):
             "uploaded_size": size,
             "analysis": result
         }
+    finally:
+        await file.close()
+@app.post("/analyse/static")
+async def static_analysis(file: UploadFile = File(...)):
+    try:
+        data = await file.read(MAX_FILE_SIZE + 1)
+
+        if len(data) > MAX_FILE_SIZE:
+            raise HTTPException(413, "File exceeds 32 MB")
+
+        return {
+            "filename": file.filename,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "features": extract_features(data)
+        }
+
     finally:
         await file.close()
