@@ -1,5 +1,6 @@
 import hashlib
 import re
+from backend.hybrid import hybrid_scan
 from backend.features import extract_features
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
@@ -73,6 +74,33 @@ async def static_analysis(file: UploadFile = File(...)):
             "sha256": hashlib.sha256(data).hexdigest(),
             "features": extract_features(data)
         }
+
+    finally:
+        await file.close()
+@app.post("/scan/hybrid")
+async def scan_hybrid(
+    file: UploadFile = File(...),
+    offline: bool = False
+):
+
+    try:
+        data = await file.read(MAX_FILE_SIZE + 1)
+
+        if len(data) > MAX_FILE_SIZE:
+            raise HTTPException(
+                413, "File exceeds 32 MB"
+            )
+
+        if not data:
+            raise HTTPException(
+                400, "Empty file"
+            )
+
+        return await hybrid_scan(
+            data,
+            file.filename or "unknown",
+            offline
+        )
 
     finally:
         await file.close()
