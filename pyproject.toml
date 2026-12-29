@@ -19,6 +19,7 @@ dependencies = [
     "reportlab>=5.2.0",
     "scikit-learn>=1.10.0",
     "shap>=0.54.1",
+    "streamlit>=1.69.0",
     "tqdm>=4.70.2",
     "uvicorn[standard]>=0.58.0",
 ]
